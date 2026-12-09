@@ -1,0 +1,19 @@
+[project]
+name = "ledgerlm"
+version = "0.1.0"
+description = "Fine-tuned small LLM for Mauritian financial document extraction"
+requires-python = ">=3.10"
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
+filterwarnings = ["ignore::DeprecationWarning"]
+
+[tool.ruff]
+line-length = 140
+target-version = "py310"
+extend-exclude = ["notebooks"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B"]
+ignore = ["E741", "B008"]

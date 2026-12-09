@@ -1,0 +1,71 @@
+name: CI/CD
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - name: Install (without llama.cpp - tests use the fake backend)
+        run: |
+          grep -v llama-cpp requirements.txt > /tmp/req.txt
+          pip install -r /tmp/req.txt -r requirements-dev.txt
+      - name: Lint
+        run: ruff check .
+      - name: Unit + API tests
+        run: pytest -q
+        env:
+          LEDGERLM_BACKEND: fake
+      - name: Dataset generator smoke test
+        run: python data/generate_dataset.py --train 20 --val 5 --test 5
+      - name: Eval gate (blocks merge if the trained model's offline metrics regress)
+        run: python eval/check_gate.py
+
+  docker:
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - name: Build image (cached)
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          load: true
+          tags: ledgerlm:ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - name: Container smoke test (fake backend)
+        run: |
+          docker run -d -p 7860:7860 -e LEDGERLM_BACKEND=fake --name ledgerlm ledgerlm:ci
+          for i in $(seq 1 30); do curl -fs localhost:7860/health && break; sleep 2; done
+          curl -fs -X POST localhost:7860/extract -H 'content-type: application/json' \
+            -d '{"text":"BAZAR CENTRAL\nRECEIPT\n2 x Bread loaf 50.00\nTOTAL Rs 50.00"}'
+
+  deploy:
+    needs: [test, docker]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    env:
+      HF_TOKEN: ${{ secrets.HF_TOKEN }}
+      HF_SPACE: ${{ vars.HF_SPACE }}   # e.g. troublemutuva/ledgerlm
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Push to Hugging Face Space
+        if: env.HF_TOKEN != '' && env.HF_SPACE != ''
+        run: |
+          git config user.email "ci@github.com"
+          git config user.name "github-actions"
+          git push --force "https://user:${HF_TOKEN}@huggingface.co/spaces/${HF_SPACE}" HEAD:main
+          echo "Deployed -> https://huggingface.co/spaces/${HF_SPACE}"

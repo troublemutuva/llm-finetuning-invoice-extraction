@@ -1,0 +1,31 @@
+name: Live eval (deployed Space)
+
+on:
+  workflow_dispatch:
+    inputs:
+      n:
+        description: "Number of test documents"
+        default: "20"
+      min_field_acc:
+        description: "Fail below this field accuracy"
+        default: "0.85"
+
+jobs:
+  eval:
+    runs-on: ubuntu-latest
+    env:
+      HF_SPACE: ${{ vars.HF_SPACE }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install "pydantic>=2.7,<3" httpx
+      - run: python data/generate_dataset.py
+      - name: Evaluate the live API
+        run: |
+          URL="https://$(echo "$HF_SPACE" | tr '/' '-' | tr '[:upper:]' '[:lower:]').hf.space"
+          for i in $(seq 1 60); do
+            curl -fs "$URL/health" | grep -q '"model_loaded":true' && break; echo "waiting for model..."; sleep 10
+          done
+          python eval/evaluate.py --api-url "$URL" --n ${{ inputs.n }} --min-field-acc ${{ inputs.min_field_acc }}
