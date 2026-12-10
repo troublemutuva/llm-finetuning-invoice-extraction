@@ -29,6 +29,7 @@ from ledgerlm import __version__
 from ledgerlm.metrics import parse_json
 from ledgerlm.prompts import build_messages
 from ledgerlm.schema import Extraction
+from ledgerlm.summary import details_table, items_table, summary_markdown
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 log = logging.getLogger("ledgerlm")
@@ -155,18 +156,26 @@ def _pdf_text(path: str) -> str:
     return "\n".join(page.extract_text() or "" for page in PdfReader(path).pages)
 
 
-def ui_extract(text: str, file) -> tuple[dict, str]:
+ITEM_HEADERS = ["Item", "Qty", "Unit price", "Amount"]
+DETAIL_HEADERS = ["Field", "Value"]
+
+
+def ui_extract(text: str, file):
+    """Returns: summary markdown, items table, details table, raw JSON, status line."""
+    empty = ("", [], [], {})
     if file is not None:
         path = file if isinstance(file, str) else file.name
         text = _pdf_text(path) if path.lower().endswith(".pdf") else Path(path).read_text(errors="ignore")
     if not text or len(text.strip()) < 20:
-        return {}, "Paste a document or upload a PDF/TXT file."
+        return (*empty, "Paste a document or upload a PDF/TXT file.")
     try:
         r = run_extraction(text)
     except HTTPException as e:
-        return {}, f"❌ {e.detail}"
-    return r.data.model_dump(), (f"✅ {r.latency_ms} ms · {r.prompt_tokens}+{r.completion_tokens} tokens · "
-                                 f"attempts: {r.attempts} · backend: {r.model}")
+        return (*empty, f"❌ {e.detail}")
+    d = r.data.model_dump()
+    status = (f"✅ {r.latency_ms / 1000:.1f} s · {r.prompt_tokens}+{r.completion_tokens} tokens · "
+              f"attempts: {r.attempts} · validated (subtotal + VAT = total)")
+    return summary_markdown(d), items_table(d), details_table(d), d, status
 
 
 with gr.Blocks(title="LedgerLM") as demo:
@@ -184,11 +193,15 @@ with gr.Blocks(title="LedgerLM") as demo:
             upl = gr.File(label="…or upload a PDF / TXT", file_types=[".pdf", ".txt"])
             btn = gr.Button("Extract", variant="primary")
         with gr.Column():
-            out = gr.JSON(label="Extracted JSON")
+            summary = gr.Markdown("*Your summary will appear here.*")
+            items = gr.Dataframe(headers=ITEM_HEADERS, label="Items", interactive=False, wrap=True)
+            details = gr.Dataframe(headers=DETAIL_HEADERS, label="Document details", interactive=False, wrap=True)
+            with gr.Accordion("Raw JSON (what the API returns)", open=False):
+                out = gr.JSON(label="Extracted JSON")
             info = gr.Markdown()
     if EXAMPLES:
         gr.Examples(examples=[[e] for e in EXAMPLES], inputs=[inp], label="Try an example")
-    btn.click(ui_extract, inputs=[inp, upl], outputs=[out, info])
+    btn.click(ui_extract, inputs=[inp, upl], outputs=[summary, items, details, out, info])
 
 # ssr_mode=False: on Spaces, Gradio SSR starts a Node.js server that grabs port 7860 first.
 app = gr.mount_gradio_app(app, demo, path="/", ssr_mode=False)
