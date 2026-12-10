@@ -12,12 +12,15 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import threading
 import time
 from pathlib import Path
 
 import gradio as gr
 from fastapi import FastAPI, HTTPException
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
 from prometheus_client import Counter, Histogram, make_asgi_app
 from pydantic import BaseModel, Field, ValidationError
 
@@ -99,6 +102,15 @@ def run_extraction(text: str) -> ExtractResponse:
 app = FastAPI(title="LedgerLM", version=__version__,
               description="Fine-tuned Qwen2.5-1.5B (QLoRA) for Mauritian financial document extraction")
 
+# Let the mobile web app call the API from another origin (e.g. GitHub Pages).
+# Public, credential-free API, so any origin may call it unless CORS_ORIGINS narrows it.
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[o.strip() for o in os.getenv("CORS_ORIGINS", "*").split(",")],
+    allow_methods=["GET", "POST", "OPTIONS"],
+    allow_headers=["content-type"],
+)
+
 
 def _warm_up() -> None:
     try:
@@ -126,6 +138,11 @@ def extract(req: ExtractRequest) -> ExtractResponse:
 
 
 app.mount("/metrics", make_asgi_app())
+
+# Mobile web app (camera + on-device OCR) at /app. Mounted before Gradio, which takes "/".
+WEB_DIR = Path(__file__).resolve().parents[1] / "web"
+if WEB_DIR.is_dir():
+    app.mount("/app", StaticFiles(directory=WEB_DIR, html=True), name="mobile-app")
 
 # ---------------- Gradio demo ----------------
 EXAMPLES_FILE = Path(__file__).with_name("examples.json")
@@ -157,6 +174,7 @@ with gr.Blocks(title="LedgerLM") as demo:
         "# 🧾 LedgerLM\n"
         "A **Qwen2.5-1.5B model fine-tuned with QLoRA** to turn Mauritian invoices, receipts and bills "
         "(English/French, MUR/USD/EUR) into validated JSON. Runs on CPU via llama.cpp (Q4_K_M GGUF).  \n"
+        "📱 **[Open the mobile scanner app](/app/)**: take a photo of a receipt on your phone.  \n"
         "API: `POST /extract` · docs at `/docs` · metrics at `/metrics`"
     )
     with gr.Row():

@@ -14,15 +14,16 @@ ENV CMAKE_ARGS="-DGGML_NATIVE=OFF -DGGML_BLAS=OFF" \
 RUN useradd -m -u 1000 user
 WORKDIR /home/user/app
 
-COPY requirements.txt .
-RUN pip install -r requirements.txt
+COPY requirements-base.txt .
+RUN pip install -r requirements-base.txt llama-cpp-python==0.3.38
 
 COPY --chown=user . .
 USER user
 ENV HOME=/home/user \
     HF_HOME=/home/user/.cache/huggingface \
     PORT=7860 \
-    MODEL_REPO=troublemutuva/ledgerlm-qwen2.5-1.5b-GGUF \
+    MODEL_REPO=TroubleMutuva/ledgerlm-qwen2.5-1.5b-GGUF \
+    LEDGERLM_BACKEND=llamacpp \
     MODEL_FILE=*Q4_K_M.gguf
 
 EXPOSE 7860

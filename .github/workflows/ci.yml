@@ -15,10 +15,8 @@ jobs:
         with:
           python-version: "3.11"
           cache: pip
-      - name: Install (without llama.cpp - tests use the fake backend)
-        run: |
-          grep -v llama-cpp requirements.txt > /tmp/req.txt
-          pip install -r /tmp/req.txt -r requirements-dev.txt
+      - name: Install (no model libraries - tests use the fake backend)
+        run: pip install -r requirements-base.txt -r requirements-dev.txt
       - name: Lint
         run: ruff check .
       - name: Unit + API tests

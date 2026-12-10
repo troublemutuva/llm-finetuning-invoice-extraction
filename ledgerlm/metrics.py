@@ -11,6 +11,7 @@ Reported metrics:
 
 from __future__ import annotations
 
+import datetime as _dt
 import json
 import re
 from typing import Any
@@ -52,6 +53,9 @@ def parse_json(text: str) -> dict | None:
 
 
 def _norm(v: Any) -> Any:
+    # Hugging Face `datasets` parses ISO date strings into datetime objects; compare as YYYY-MM-DD.
+    if isinstance(v, (_dt.date, _dt.datetime)):
+        return v.isoformat()[:10]
     if isinstance(v, str):
         return " ".join(v.casefold().split())
     return v

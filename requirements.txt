@@ -1,4 +1,5 @@
-# Version ranges (not exact pins) so this installs on Python 3.10 (HF ZeroGPU) and 3.11+ (CPU / Docker).
+# Hugging Face Space (Gradio SDK, ZeroGPU). Hugging Face installs exactly this file.
+# Model runs with transformers + the LoRA adapter: nothing to compile, so builds are fast.
 fastapi>=0.115,<1
 uvicorn[standard]>=0.30
 pydantic>=2.7,<3
@@ -7,4 +8,7 @@ prometheus-client>=0.20
 huggingface-hub>=0.24
 pypdf>=4
 httpx>=0.27
-llama-cpp-python==0.3.38
+torch
+transformers>=4.57
+peft>=0.13
+accelerate>=1.0

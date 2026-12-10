@@ -58,3 +58,13 @@ def test_training_example_has_three_messages():
     msgs = build_messages(text, label)
     assert [m["role"] for m in msgs] == ["system", "user", "assistant"]
     assert json.loads(msgs[-1]["content"]) == label
+
+
+def test_date_matches_when_gold_is_parsed_datetime():
+    # HF datasets turns "2024-05-03" into datetime(2024, 5, 3); scoring must still match.
+    import datetime as dt
+
+    from ledgerlm.metrics import field_match
+
+    assert field_match("2024-05-03", dt.datetime(2024, 5, 3))
+    assert not field_match("2024-05-04", dt.datetime(2024, 5, 3))

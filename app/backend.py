@@ -1,21 +1,37 @@
 """Model backends.
 
-- LlamaCppBackend: loads the fine-tuned GGUF from the Hugging Face Hub and runs on CPU.
-- FakeBackend:     deterministic stub used by tests and CI (no model download).
+- TransformersBackend: base Qwen2.5-1.5B-Instruct + the LedgerLM LoRA adapter, run with
+                       Hugging Face transformers. Used on Hugging Face Spaces (ZeroGPU): no
+                       compiling, and it runs on the GPU when ZeroGPU provides one.
+- LlamaCppBackend:     the 4-bit GGUF on CPU via llama.cpp. Used in Docker / locally.
+- FakeBackend:         deterministic stub for tests and CI (no model download).
 
-Choose with env LEDGERLM_BACKEND=llamacpp|fake (default llamacpp).
+Choose with LEDGERLM_BACKEND=auto|transformers|llamacpp|fake (default auto:
+llama.cpp if it is installed, otherwise transformers).
 """
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import os
 import threading
 from dataclasses import dataclass
 
+# ZeroGPU: functions decorated with spaces.GPU get a GPU for the duration of the call.
+ON_ZEROGPU = bool(os.getenv("SPACES_ZERO_GPU"))
+try:
+    import spaces  # only installed on Hugging Face Spaces
+
+    _gpu = spaces.GPU(duration=90)
+except Exception:  # not on Spaces: plain function
+
+    def _gpu(fn):
+        return fn
+
 
 class ModelUnavailable(RuntimeError):
-    """The GGUF could not be downloaded or loaded."""
+    """The model could not be downloaded or loaded."""
 
 
 @dataclass
@@ -43,11 +59,83 @@ class FakeBackend:
         return Generation(json.dumps(out), prompt_tokens=100, completion_tokens=80)
 
 
+# ---------------------------------------------------------------- transformers
+_HF: dict = {}  # model + tokenizer, module-level so the ZeroGPU function can reach them
+
+
+@_gpu
+def _hf_generate(prompt: str, temperature: float, max_new_tokens: int) -> tuple[str, int, int]:
+    import torch
+
+    model, tok = _HF["model"], _HF["tokenizer"]
+    enc = tok(prompt, return_tensors="pt").to(model.device)
+    kwargs = {"max_new_tokens": max_new_tokens, "pad_token_id": tok.pad_token_id or tok.eos_token_id}
+    if temperature > 0:
+        kwargs.update(do_sample=True, temperature=temperature, top_p=0.9)
+    else:
+        kwargs.update(do_sample=False)
+    with torch.inference_mode():
+        out = model.generate(**enc, **kwargs)
+    n_in = enc["input_ids"].shape[1]
+    new = out[0, n_in:]
+    return tok.decode(new, skip_special_tokens=True), int(n_in), int(new.shape[0])
+
+
+class TransformersBackend:
+    name = "transformers"
+
+    def __init__(self) -> None:
+        self.base_model = os.getenv("BASE_MODEL", "Qwen/Qwen2.5-1.5B-Instruct")
+        self.adapter = os.getenv("ADAPTER_REPO", "TroubleMutuva/ledgerlm-qwen2.5-1.5b-lora")
+        self.max_new_tokens = int(os.getenv("MAX_NEW_TOKENS", "768"))
+        self._lock = threading.Lock()
+        self.load_error: str | None = None
+
+    @property
+    def loaded(self) -> bool:
+        return "model" in _HF
+
+    def load(self) -> None:
+        with self._lock:
+            if self.loaded:
+                return
+            try:
+                import torch
+                from peft import PeftModel
+                from transformers import AutoModelForCausalLM, AutoTokenizer
+
+                use_cuda = ON_ZEROGPU or torch.cuda.is_available()
+                dtype = torch.bfloat16 if use_cuda else torch.float32
+                tok = AutoTokenizer.from_pretrained(self.base_model)
+                model = AutoModelForCausalLM.from_pretrained(self.base_model, dtype=dtype)
+                if self.adapter:
+                    # LoRA trained on the 4-bit base applies to the full-precision base too;
+                    # merging removes the adapter overhead at inference time.
+                    model = PeftModel.from_pretrained(model, self.adapter).merge_and_unload()
+                model.eval()
+                if use_cuda:
+                    model.to("cuda")  # on ZeroGPU this is deferred until a GPU is attached
+                _HF.update(model=model, tokenizer=tok)
+                self.load_error = None
+            except Exception as e:  # surfaced via /health and a 503, not a crash
+                self.load_error = f"{type(e).__name__}: {e}"
+                raise ModelUnavailable(
+                    f"Could not load {self.base_model} + {self.adapter}: {self.load_error}"
+                ) from e
+
+    def generate(self, messages: list[dict], temperature: float = 0.0) -> Generation:
+        self.load()
+        prompt = _HF["tokenizer"].apply_chat_template(messages, tokenize=False, add_generation_prompt=True)
+        text, n_in, n_out = _hf_generate(prompt, temperature, self.max_new_tokens)
+        return Generation(text=text, prompt_tokens=n_in, completion_tokens=n_out)
+
+
+# ---------------------------------------------------------------- llama.cpp
 class LlamaCppBackend:
     name = "llamacpp"
 
     def __init__(self) -> None:
-        self.repo_id = os.getenv("MODEL_REPO", "troublemutuva/ledgerlm-qwen2.5-1.5b-GGUF")
+        self.repo_id = os.getenv("MODEL_REPO", "TroubleMutuva/ledgerlm-qwen2.5-1.5b-GGUF")
         self.filename = os.getenv("MODEL_FILE", "*Q4_K_M.gguf")
         self.n_ctx = int(os.getenv("N_CTX", "4096"))
         self.n_threads = int(os.getenv("N_THREADS", str(os.cpu_count() or 2)))
@@ -98,5 +186,11 @@ class LlamaCppBackend:
 
 
 def get_backend():
-    kind = os.getenv("LEDGERLM_BACKEND", "llamacpp").lower()
-    return FakeBackend() if kind == "fake" else LlamaCppBackend()
+    kind = os.getenv("LEDGERLM_BACKEND", "auto").lower()
+    if kind == "fake":
+        return FakeBackend()
+    if kind == "transformers":
+        return TransformersBackend()
+    if kind == "llamacpp":
+        return LlamaCppBackend()
+    return LlamaCppBackend() if importlib.util.find_spec("llama_cpp") else TransformersBackend()

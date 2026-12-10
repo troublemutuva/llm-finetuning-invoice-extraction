@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>LedgerLM Scan</title>
+  <meta name="description" content="Scan a receipt with your phone camera and get a spending summary, powered by a fine-tuned LLM." />
+  <meta name="theme-color" content="#0f766e" />
+  <link rel="manifest" href="manifest.webmanifest" />
+  <link rel="icon" href="icon.svg" type="image/svg+xml" />
+  <link rel="apple-touch-icon" href="icon.svg" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <img src="icon.svg" alt="" width="28" height="28" />
+      <span>LedgerLM <b>Scan</b></span>
+    </div>
+    <span id="status" class="pill pill-idle" title="Model status">● Checking…</span>
+  </header>
+
+  <main>
+    <!-- HOME -->
+    <section id="view-home" class="view">
+      <div class="hero">
+        <h1>Snap a receipt.<br />Get the numbers.</h1>
+        <p>Photo → text on your phone → a fine-tuned 1.5B LLM pulls out vendor, items, VAT, total and category.</p>
+      </div>
+
+      <div class="actions">
+        <label class="btn btn-primary btn-big">
+          <span class="ico">📷</span> Scan receipt
+          <input id="cam" type="file" accept="image/*" capture="environment" hidden />
+        </label>
+        <div class="row">
+          <label class="btn btn-soft">
+            <span class="ico">🖼️</span> Upload photo
+            <input id="gallery" type="file" accept="image/*" hidden />
+          </label>
+          <button id="btn-paste" class="btn btn-soft" type="button"><span class="ico">⌨️</span> Paste text</button>
+        </div>
+      </div>
+
+      <div class="card" id="month-card">
+        <div class="card-head">
+          <h2>This month</h2>
+          <button id="btn-history" class="link" type="button">History →</button>
+        </div>
+        <div id="month-summary" class="muted">No receipts scanned yet.</div>
+      </div>
+
+      <p class="tip">Tip: lay the receipt flat in good light, fill the frame, avoid shadows.</p>
+    </section>
+
+    <!-- REVIEW -->
+    <section id="view-review" class="view" hidden>
+      <button class="back link" data-go="home" type="button">← Back</button>
+      <img id="preview" class="preview" alt="Receipt photo" hidden />
+
+      <div id="ocr-progress" class="progress" hidden>
+        <div class="progress-label"><span id="ocr-label">Reading text…</span><span id="ocr-pct">0%</span></div>
+        <div class="bar"><div id="ocr-bar"></div></div>
+      </div>
+
+      <label class="field-label" for="text">Receipt text <span class="muted">(fix anything the camera misread)</span></label>
+      <textarea id="text" rows="12" placeholder="Receipt text appears here, or paste/type it…"></textarea>
+
+      <button id="btn-extract" class="btn btn-primary btn-big" type="button" disabled>✨ Extract &amp; summarise</button>
+      <p id="review-msg" class="msg" role="status"></p>
+    </section>
+
+    <!-- RESULT -->
+    <section id="view-result" class="view" hidden>
+      <button class="back link" data-go="home" type="button">← New scan</button>
+      <div id="result"></div>
+    </section>
+
+    <!-- HISTORY -->
+    <section id="view-history" class="view" hidden>
+      <button class="back link" data-go="home" type="button">← Back</button>
+      <h2>History</h2>
+      <div id="history-list"></div>
+      <button id="btn-clear" class="btn btn-ghost" type="button">Clear history</button>
+    </section>
+  </main>
+
+  <footer class="foot">
+    Fine-tuned Qwen2.5-1.5B (QLoRA) ·
+    <a href="https://github.com/troublemutuva/llm-finetuning-invoice-extraction" target="_blank" rel="noopener">Code</a> ·
+    <a id="api-docs" href="#" target="_blank" rel="noopener">API</a>
+  </footer>
+
+  <div id="busy" class="busy" hidden>
+    <div class="spinner"></div>
+    <p id="busy-title">Extracting…</p>
+    <p id="busy-sub" class="muted">The model runs on a free CPU, so this takes 15–40 s.</p>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>

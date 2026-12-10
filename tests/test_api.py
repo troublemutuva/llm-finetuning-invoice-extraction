@@ -47,3 +47,31 @@ def test_missing_model_returns_503(monkeypatch):
     monkeypatch.setattr(main, "backend", Broken())
     r = client.post("/extract", json={"text": "x" * 40})
     assert r.status_code == 503 and "not found" in r.json()["detail"]
+
+
+def test_mobile_app_served():
+    r = client.get("/app/")
+    assert r.status_code == 200 and "LedgerLM" in r.text
+    assert client.get("/app/app.js").status_code == 200
+    assert client.get("/app/manifest.webmanifest").status_code == 200
+
+
+def test_cors_allows_cross_origin_calls():
+    r = client.options("/extract", headers={
+        "Origin": "https://troublemutuva.github.io",
+        "Access-Control-Request-Method": "POST",
+        "Access-Control-Request-Headers": "content-type",
+    })
+    assert r.status_code == 200
+    assert r.headers.get("access-control-allow-origin") in ("*", "https://troublemutuva.github.io")
+
+
+def test_backend_selection(monkeypatch):
+    from app import backend as b
+
+    monkeypatch.setenv("LEDGERLM_BACKEND", "transformers")
+    assert b.get_backend().name == "transformers"
+    monkeypatch.setenv("LEDGERLM_BACKEND", "llamacpp")
+    assert b.get_backend().name == "llamacpp"
+    monkeypatch.setenv("LEDGERLM_BACKEND", "fake")
+    assert b.get_backend().name == "fake"

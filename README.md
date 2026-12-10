@@ -46,15 +46,36 @@ _Numbers come from `eval/results/metrics.json`, which the training notebook writ
 - **Observability:** Prometheus metrics for latency, token counts, retries and failures
 - **CI/CD:** ruff, pytest (13 tests), Docker build + container smoke test, an **eval gate** that blocks merges if model metrics regress, and auto-deploy to Hugging Face Spaces
 
+## 📱 Mobile scanner app (LedgerLM Scan)
+
+A phone-first web app: **take a photo of a receipt → text is read on the phone → LedgerLM extracts it → you get a spending summary.**
+
+- **Camera capture** opens the phone's back camera; you can also upload from the gallery or paste text
+- **On-device OCR** with Tesseract.js, plus image clean-up (greyscale, contrast) before reading. The photo never leaves the phone; only the text is sent
+- **Editable text** so you can fix OCR mistakes before extracting
+- **Summary card**: "You spent Rs 1,104.00 at Grand Baie Bistro on 8 Dec 2026: restaurant, 2 items, including Rs 144.00 VAT"
+- **History + monthly totals by category**, stored only on the phone
+- **Installable** (PWA): *Add to Home Screen* makes it open like a native app
+- Wakes a sleeping free server automatically and shows progress while it does
+
+**Links**
+- Served by the API: `https://troublemutuva-ledgerlm.hf.space/app/`
+- GitHub Pages: `https://troublemutuva.github.io/llm-finetuning-invoice-extraction/` (calls the Space API, which allows cross-origin requests)
+
+```
+📱 camera → Tesseract.js (on phone) → POST /extract → fine-tuned Qwen2.5-1.5B → validated JSON → summary + history
+```
+
 ## Repo layout
 ```
 ledgerlm/      prompts.py (one prompt for training and serving) · schema.py · metrics.py
 data/          generate_dataset.py
 notebooks/     finetune_qlora.ipynb (Colab/Kaggle T4)
 app/           main.py (FastAPI + Gradio) · backend.py (llama.cpp / fake)
+web/           mobile scanner PWA (index.html, app.js, styles.css, sw.js)
 eval/          evaluate.py (live API eval) · check_gate.py (CI gate) · results/metrics.json
 tests/         unit + API tests
-Dockerfile     .github/workflows/{ci.yml, eval-live.yml}
+Dockerfile     .github/workflows/{ci.yml, eval-live.yml, pages.yml}
 ```
 
 ---
@@ -81,8 +102,7 @@ git push -u origin main
 
 ### 3. Create the Hugging Face Space (5 min)
 huggingface.co → New → Space → name `ledgerlm` → SDK **Gradio** → Blank → hardware **CPU basic (free)**.
-In the Space's Settings → Variables, add:
-- `MODEL_REPO` = `troublemutuva/ledgerlm-qwen2.5-1.5b-GGUF`
+In the Space's Settings → Variables: none needed (defaults point to `TroubleMutuva/ledgerlm-qwen2.5-1.5b-lora`).
 
 ### 4. Connect GitHub to the Space so every push deploys (5 min)
 In the GitHub repo → Settings → Secrets and variables → Actions:
@@ -114,10 +134,15 @@ Tests: `pip install -r requirements.txt -r requirements-dev.txt && LEDGERLM_BACK
 ## Configuration
 | Env var | Default | Purpose |
 |---|---|---|
-| `MODEL_REPO` | `troublemutuva/ledgerlm-qwen2.5-1.5b-GGUF` | Hub repo holding the GGUF |
-| `MODEL_FILE` | `*Q4_K_M.gguf` | File pattern within the repo |
-| `LEDGERLM_BACKEND` | `llamacpp` | `fake` for tests/CI |
-| `N_THREADS` / `N_CTX` | CPU count / 4096 | llama.cpp tuning |
+| `LEDGERLM_BACKEND` | `auto` (Space: `transformers`, Docker: `llamacpp`) | `transformers`, `llamacpp` or `fake` (tests/CI) |
+| `BASE_MODEL` | `Qwen/Qwen2.5-1.5B-Instruct` | Base model for the transformers backend |
+| `ADAPTER_REPO` | `TroubleMutuva/ledgerlm-qwen2.5-1.5b-lora` | Fine-tuned LoRA adapter (merged at load time) |
+| `MODEL_REPO` / `MODEL_FILE` | `TroubleMutuva/ledgerlm-qwen2.5-1.5b-GGUF` / `*Q4_K_M.gguf` | GGUF for the llama.cpp backend |
+| `CORS_ORIGINS` | `*` | Origins allowed to call the API from a browser |
+
+**Two serving paths, one API:**
+- **Hugging Face Space (ZeroGPU):** `transformers` + LoRA adapter on the GPU. No compiling, so builds take a few minutes.
+- **Docker / AWS / local:** 4-bit GGUF on CPU via `llama.cpp`, with grammar-constrained JSON.
 
 ## Limitations and next steps
 - The input is text: scanned images need OCR first (e.g. Tesseract or PaddleOCR in front of `/extract`).
