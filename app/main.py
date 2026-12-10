@@ -173,7 +173,8 @@ with gr.Blocks(title="LedgerLM") as demo:
     gr.Markdown(
         "# 🧾 LedgerLM\n"
         "A **Qwen2.5-1.5B model fine-tuned with QLoRA** to turn Mauritian invoices, receipts and bills "
-        "(English/French, MUR/USD/EUR) into validated JSON. Runs on CPU via llama.cpp (Q4_K_M GGUF).  \n"
+        "(English/French, MUR/USD/EUR) into validated JSON. Served here with transformers on ZeroGPU; "
+        "the Docker build runs the 4-bit GGUF on CPU via llama.cpp.  \n"
         "📱 **[Open the mobile scanner app](/app/)**: take a photo of a receipt on your phone.  \n"
         "API: `POST /extract` · docs at `/docs` · metrics at `/metrics`"
     )
@@ -189,4 +190,5 @@ with gr.Blocks(title="LedgerLM") as demo:
         gr.Examples(examples=[[e] for e in EXAMPLES], inputs=[inp], label="Try an example")
     btn.click(ui_extract, inputs=[inp, upl], outputs=[out, info])
 
-app = gr.mount_gradio_app(app, demo, path="/")
+# ssr_mode=False: on Spaces, Gradio SSR starts a Node.js server that grabs port 7860 first.
+app = gr.mount_gradio_app(app, demo, path="/", ssr_mode=False)

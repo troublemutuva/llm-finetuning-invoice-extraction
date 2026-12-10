@@ -14,17 +14,21 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import logging
 import os
 import threading
 from dataclasses import dataclass
 
+log = logging.getLogger("ledgerlm")
+
 # ZeroGPU: functions decorated with spaces.GPU get a GPU for the duration of the call.
-ON_ZEROGPU = bool(os.getenv("SPACES_ZERO_GPU"))
-try:
-    import spaces  # only installed on Hugging Face Spaces
+# On ZeroGPU the import MUST succeed (and happen before Gradio is mounted), so errors are not hidden.
+ON_ZEROGPU = os.getenv("SPACES_ZERO_GPU", "").lower() in ("1", "true", "yes")
+if ON_ZEROGPU:
+    import spaces
 
     _gpu = spaces.GPU(duration=90)
-except Exception:  # not on Spaces: plain function
+else:
 
     def _gpu(fn):
         return fn
@@ -68,6 +72,10 @@ def _hf_generate(prompt: str, temperature: float, max_new_tokens: int) -> tuple[
     import torch
 
     model, tok = _HF["model"], _HF["tokenizer"]
+    # On ZeroGPU the model is loaded on CPU in the main process; a GPU exists only inside this
+    # function, so move it here (once per GPU worker).
+    if torch.cuda.is_available() and model.device.type != "cuda":
+        model.to("cuda")
     enc = tok(prompt, return_tensors="pt").to(model.device)
     kwargs = {"max_new_tokens": max_new_tokens, "pad_token_id": tok.pad_token_id or tok.eos_token_id}
     if temperature > 0:
@@ -104,19 +112,26 @@ class TransformersBackend:
                 from peft import PeftModel
                 from transformers import AutoModelForCausalLM, AutoTokenizer
 
-                use_cuda = ON_ZEROGPU or torch.cuda.is_available()
-                dtype = torch.bfloat16 if use_cuda else torch.float32
+                # ZeroGPU: never touch CUDA in the main process; load bf16 on CPU, the GPU
+                # function moves it. Plain GPU machine: load straight onto the GPU.
+                local_cuda = (not ON_ZEROGPU) and torch.cuda.is_available()
+                dtype = torch.bfloat16 if (ON_ZEROGPU or local_cuda) else torch.float32
+                log.info("loading tokenizer + base model %s (%s)", self.base_model, dtype)
+                # On ZeroGPU, torch reports CUDA as available in the main process, but real CUDA
+                # calls fail there. Pin every load step to the CPU so nothing touches CUDA.
                 tok = AutoTokenizer.from_pretrained(self.base_model)
-                model = AutoModelForCausalLM.from_pretrained(self.base_model, dtype=dtype)
+                model = AutoModelForCausalLM.from_pretrained(self.base_model, dtype=dtype, device_map="cpu")
                 if self.adapter:
                     # LoRA trained on the 4-bit base applies to the full-precision base too;
                     # merging removes the adapter overhead at inference time.
-                    model = PeftModel.from_pretrained(model, self.adapter).merge_and_unload()
+                    log.info("applying LoRA adapter %s", self.adapter)
+                    model = PeftModel.from_pretrained(model, self.adapter, torch_device="cpu").merge_and_unload()
                 model.eval()
-                if use_cuda:
-                    model.to("cuda")  # on ZeroGPU this is deferred until a GPU is attached
+                if local_cuda:
+                    model.to("cuda")
                 _HF.update(model=model, tokenizer=tok)
                 self.load_error = None
+                log.info("model ready (zerogpu=%s)", ON_ZEROGPU)
             except Exception as e:  # surfaced via /health and a 503, not a crash
                 self.load_error = f"{type(e).__name__}: {e}"
                 raise ModelUnavailable(
