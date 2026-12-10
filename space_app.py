@@ -1,26 +1,28 @@
-"""Entry point for the Hugging Face Gradio-SDK Space.
+"""Entry point for the Hugging Face Gradio-SDK Space (ZeroGPU or CPU).
 
-Hugging Face runs `python space_app.py`. We load the model first (ZeroGPU wants the
-model placed on "cuda" in the main process at startup), then start uvicorn ourselves so
-the FastAPI routes (/extract, /health, /metrics, /docs, /app) are served alongside the
-Gradio UI on port 7860.
+Hugging Face runs `python space_app.py`.
 
-On Spaces the default backend is `transformers` (base Qwen2.5-1.5B-Instruct + LoRA adapter):
-no compiling, and generation runs on the ZeroGPU GPU when one is attached.
+ZeroGPU rules this file follows:
+1. `spaces` is imported FIRST, before Gradio/torch, so it can patch Gradio and register
+   the @spaces.GPU function defined in app/backend.py.
+2. The server starts immediately, so ZeroGPU's startup report is sent straight away.
+   The model downloads and loads in a background thread (see app.main startup);
+   /health shows "model_loaded": false until it is ready.
+
+On Spaces the backend is `transformers` (base Qwen2.5-1.5B-Instruct + LoRA adapter):
+no compiling, and generation runs on the ZeroGPU GPU.
 """
 
-import logging
 import os
+
+if os.getenv("SPACES_ZERO_GPU", "").lower() in ("1", "true", "yes"):
+    import spaces  # noqa: F401  (must come before gradio / torch)
 
 os.environ.setdefault("LEDGERLM_BACKEND", "transformers")
 
 import uvicorn  # noqa: E402
 
-from app.main import app, backend  # noqa: E402
+from app.main import app  # noqa: E402
 
 if __name__ == "__main__":
-    try:
-        backend.load()
-    except Exception as e:  # keep serving; /health shows the error and /extract returns 503
-        logging.getLogger("ledgerlm").error("model load failed at startup: %s", e)
     uvicorn.run(app, host="0.0.0.0", port=int(os.getenv("PORT", "7860")))
