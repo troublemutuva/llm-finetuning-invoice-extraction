@@ -19,6 +19,9 @@ if os.getenv("SPACES_ZERO_GPU", "").lower() in ("1", "true", "yes"):
     import spaces  # noqa: F401  (must come before gradio / torch)
 
 os.environ.setdefault("LEDGERLM_BACKEND", "transformers")
+# Hugging Face enables Gradio SSR, which starts a Node.js server on port 7860 and
+# collides with uvicorn. Client-side rendering is fine for this app.
+os.environ["GRADIO_SSR_MODE"] = "false"
 
 import uvicorn  # noqa: E402
 
