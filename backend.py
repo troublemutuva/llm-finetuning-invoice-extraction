@@ -117,13 +117,15 @@ class TransformersBackend:
                 local_cuda = (not ON_ZEROGPU) and torch.cuda.is_available()
                 dtype = torch.bfloat16 if (ON_ZEROGPU or local_cuda) else torch.float32
                 log.info("loading tokenizer + base model %s (%s)", self.base_model, dtype)
+                # On ZeroGPU, torch reports CUDA as available in the main process, but real CUDA
+                # calls fail there. Pin every load step to the CPU so nothing touches CUDA.
                 tok = AutoTokenizer.from_pretrained(self.base_model)
-                model = AutoModelForCausalLM.from_pretrained(self.base_model, dtype=dtype)
+                model = AutoModelForCausalLM.from_pretrained(self.base_model, dtype=dtype, device_map="cpu")
                 if self.adapter:
                     # LoRA trained on the 4-bit base applies to the full-precision base too;
                     # merging removes the adapter overhead at inference time.
                     log.info("applying LoRA adapter %s", self.adapter)
-                    model = PeftModel.from_pretrained(model, self.adapter).merge_and_unload()
+                    model = PeftModel.from_pretrained(model, self.adapter, torch_device="cpu").merge_and_unload()
                 model.eval()
                 if local_cuda:
                     model.to("cuda")
